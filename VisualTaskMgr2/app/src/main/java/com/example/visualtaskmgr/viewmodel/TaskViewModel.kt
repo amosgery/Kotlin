@@ -10,11 +10,14 @@ import com.example.visualtaskmgr.model.SortOption
 import com.example.visualtaskmgr.model.Task
 import com.example.visualtaskmgr.model.ThemeOption
 import com.example.visualtaskmgr.repository.TaskRepository
+import com.example.visualtaskmgr.service.GeminiService
 import com.google.firebase.firestore.ListenerRegistration
 import java.time.LocalDateTime
 
 class TaskViewModel : ViewModel() {
     private val repository = TaskRepository()
+    private val geminiService = GeminiService()
+
     private var listenerRegistration: ListenerRegistration? = null
 
     private val _tasks = mutableStateListOf<Task>()
@@ -22,6 +25,11 @@ class TaskViewModel : ViewModel() {
 
     var sortOption by mutableStateOf(SortOption.DEFAULT)
     var themeOption by mutableStateOf(ThemeOption.SYSTEM)
+
+    var isGeneratingSubtasks by mutableStateOf(false)
+        private set
+
+    var aiErrorMessage by mutableStateOf<String?>(null)
 
     init {
         loadTasksFromFirestore()
@@ -98,6 +106,37 @@ class TaskViewModel : ViewModel() {
             task.targetDateTime = newTargetDateTime
             repository.saveTask(task)
         }
+    }
+
+    fun generateSubtasksWithAI(
+        task: Task,
+        onSuccess: (List<String>) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        isGeneratingSubtasks = true
+        aiErrorMessage = null
+
+        geminiService.generateSubtasks(
+            taskTitle = task.title,
+            taskDescription = task.description,
+            onSuccess = { subtaskTitles ->
+                isGeneratingSubtasks = false
+                subtaskTitles.forEach { subtaskTitle ->
+                    repository.addTask(
+                        title = subtaskTitle,
+                        description = "משימת משנה עבור: ${task.title}",
+                        priority = task.priority,
+                        targetDateTime = task.targetDateTime
+                    )
+                }
+                onSuccess(subtaskTitles)
+            },
+            onError = { error ->
+                isGeneratingSubtasks = false
+                aiErrorMessage = error
+                onError(error)
+            }
+        )
     }
 
     fun clearAllTasks() {

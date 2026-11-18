@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -74,11 +75,16 @@ fun AutoResizedText(
 fun TaskScreen(viewModel: TaskViewModel = viewModel()) {
     TaskScreenContent(
         tasks = viewModel.sortedTasks,
+        isGeneratingSubtasks = viewModel.isGeneratingSubtasks,
+        aiErrorMessage = viewModel.aiErrorMessage,
         onAddTask = { title, priority, targetDateTime -> viewModel.addTask(title, priority = priority, targetDateTime = targetDateTime) },
         onToggleTask = { viewModel.toggleTaskCompletion(it) },
         onDeleteTask = { viewModel.removeTask(it) },
         onEditTask = { task, newTitle, newDescription, newPriority, newTargetDateTime ->
             viewModel.updateTask(task, newTitle, newDescription, newPriority, newTargetDateTime)
+        },
+        onDecomposeWithAI = { task, onSuccess, onError ->
+            viewModel.generateSubtasksWithAI(task, onSuccess, onError)
         }
     )
 }
@@ -86,10 +92,13 @@ fun TaskScreen(viewModel: TaskViewModel = viewModel()) {
 @Composable
 fun TaskScreenContent(
     tasks: List<Task>,
+    isGeneratingSubtasks: Boolean = false,
+    aiErrorMessage: String? = null,
     onAddTask: (String, Priority, LocalDateTime) -> Unit = { _, _, _ -> },
     onToggleTask: (Task) -> Unit = {},
     onDeleteTask: (Task) -> Unit = {},
-    onEditTask: (Task, String, String, Priority, LocalDateTime) -> Unit = { _, _, _, _, _ -> }
+    onEditTask: (Task, String, String, Priority, LocalDateTime) -> Unit = { _, _, _, _, _ -> },
+    onDecomposeWithAI: (Task, (List<String>) -> Unit, (String) -> Unit) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     val dateTimeFormatter = remember { DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm") }
@@ -110,6 +119,7 @@ fun TaskScreenContent(
         var editedDescription by remember(task) { mutableStateOf(task.description) }
         var editedPriority by remember(task) { mutableStateOf(task.priority) }
         var editedTargetDateTime by remember(task) { mutableStateOf(task.targetDateTime) }
+        var successMsg by remember(task) { mutableStateOf("") }
 
         Dialog(
             onDismissRequest = { taskToEdit = null }
@@ -137,9 +147,7 @@ fun TaskScreenContent(
                     OutlinedTextField(
                         value = editedTitle,
                         onValueChange = { editedTitle = it },
-                        label = {
-                            AutoResizedText(text = "Task Title")
-                        },
+                        label = { AutoResizedText(text = "Task Title") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -147,9 +155,7 @@ fun TaskScreenContent(
                     OutlinedTextField(
                         value = editedDescription,
                         onValueChange = { editedDescription = it },
-                        label = {
-                            AutoResizedText(text = "Description / Notes")
-                        },
+                        label = { AutoResizedText(text = "Description / Notes") },
                         minLines = 2,
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
@@ -227,6 +233,42 @@ fun TaskScreenContent(
                                 AutoResizedText(text = editedTargetDateTime.format(timeFormatter))
                             }
                         }
+                    }
+
+                    // Gemini AI Decomposition Button
+                    Button(
+                        onClick = {
+                            onDecomposeWithAI(
+                                task,
+                                { successMsg = "תת-משימות נוצרו בהצלחה!" },
+                                { }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isGeneratingSubtasks) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            AutoResizedText(text = "יוצר משימות משנה ב-AI...")
+                        } else {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            AutoResizedText(text = "🪄 פרק למשימות משנה (Gemini AI)")
+                        }
+                    }
+
+                    if (aiErrorMessage != null) {
+                        Text(
+                            text = aiErrorMessage,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else if (successMsg.isNotBlank()) {
+                        Text(
+                            text = successMsg,
+                            color = Color(0xFF2E7D32), // Green color for success
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
 
                     Row(
