@@ -1,14 +1,21 @@
 package com.example.animations.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.View
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,9 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -32,80 +37,120 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Fill
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.hypot
 import kotlin.random.Random
 
-private data class GameBall(
+private data class ViewGameBall(
     var x: Float,
     var y: Float,
     val radius: Float,
     var speedY: Float,
     var speedX: Float,
-    val color: Color
+    val color: Int
 )
 
-@Composable
-fun RocketGameScreen(modifier: Modifier = Modifier) {
-    var score by remember { mutableIntStateOf(0) }
-    var highScore by remember { mutableIntStateOf(0) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var isGameOver by remember { mutableStateOf(false) }
+/**
+ * Custom Android View class implementing the Rocket Game engine on the UI thread canvas.
+ */
+private class RocketGameView(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : View(context, attrs, defStyleAttr) {
 
-    // Rocket position ratio (0.1 to 0.9 across screen width)
-    var rocketXRatio by remember { mutableFloatStateOf(0.5f) }
+    var isPlaying = false
+        private set
+    var isGameOver = false
+        private set
 
-    // Balls list
-    val balls = remember { mutableStateListOf<GameBall>() }
+    private var score = 0
+    private var rocketXRatio = 0.5f
 
-    // Animated flame scale
-    val infiniteTransition = rememberInfiniteTransition(label = "FlameTransition")
-    val flameScale by infiniteTransition.animateFloat(
-        initialValue = 0.8f,
-        targetValue = 1.4f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(150, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "flameScale"
-    )
+    private val balls = mutableListOf<ViewGameBall>()
 
-    fun resetGame() {
+    // Flame scale animation
+    private var flameScale = 1.0f
+    private var flameIncreasing = true
+
+    // Callbacks to Compose UI
+    var onScoreChanged: ((Int) -> Unit)? = null
+    var onGameOverState: ((Int) -> Unit)? = null
+
+    private var lastTouchX = 0f
+
+    // Paint instances
+    private val starPaint = Paint().apply {
+        color = android.graphics.Color.WHITE
+        alpha = 128
+        isAntiAlias = true
+    }
+
+    private val ballPaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+
+    private val flamePaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+
+    private val wingPaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+
+    private val bodyPaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+
+    private val windowFillPaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+
+    private val windowStrokePaint = Paint().apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+        isAntiAlias = true
+    }
+
+    private val frameRunnable = object : Runnable {
+        override fun run() {
+            if (isPlaying && !isGameOver) {
+                updateGameLogic()
+                invalidate()
+                postDelayed(this, 16) // ~60 FPS update
+            }
+        }
+    }
+
+    fun startGame() {
         score = 0
         rocketXRatio = 0.5f
         balls.clear()
         val ballColors = listOf(
-            Color(0xFFFF2A6D), // Neon Pink
-            Color(0xFF00E5FF), // Cyan
-            Color(0xFFFFD700), // Gold
-            Color(0xFF10B981)  // Emerald
+            0xFFFF2A6D.toInt(),
+            0xFF00E5FF.toInt(),
+            0xFFFFD700.toInt(),
+            0xFF10B981.toInt()
         )
-        // Add 3 initial balls at top
         for (i in 0..2) {
             balls.add(
-                GameBall(
+                ViewGameBall(
                     x = Random.nextFloat(),
                     y = -0.2f * i - 0.1f,
                     radius = 35f + Random.nextFloat() * 15f,
@@ -117,98 +162,236 @@ fun RocketGameScreen(modifier: Modifier = Modifier) {
         }
         isGameOver = false
         isPlaying = true
+        onScoreChanged?.invoke(score)
+        removeCallbacks(frameRunnable)
+        post(frameRunnable)
+        invalidate()
     }
 
-    // Main 60FPS Game Loop
-    LaunchedEffect(isPlaying) {
-        if (isPlaying) {
-            while (isPlaying) {
-                delay(16) // ~60 FPS
+    private fun updateGameLogic() {
+        // Flame pulsing
+        if (flameIncreasing) {
+            flameScale += 0.05f
+            if (flameScale >= 1.4f) flameIncreasing = false
+        } else {
+            flameScale -= 0.05f
+            if (flameScale <= 0.8f) flameIncreasing = true
+        }
 
-                // Update ball positions
-                for (ball in balls) {
-                    ball.y += ball.speedY
-                    ball.x += ball.speedX
+        // Update Balls
+        for (ball in balls) {
+            ball.y += ball.speedY
+            ball.x += ball.speedX
 
-                    // Bounce off left/right side walls
-                    if (ball.x < 0.05f || ball.x > 0.95f) {
-                        ball.speedX = -ball.speedX
-                    }
+            if (ball.x < 0.05f || ball.x > 0.95f) {
+                ball.speedX = -ball.speedX
+            }
 
-                    // Reset when ball falls past bottom screen
-                    if (ball.y > 1.05f) {
-                        ball.y = -0.1f
-                        ball.x = Random.nextFloat() * 0.8f + 0.1f
-                        ball.speedY = 0.008f + (score / 10) * 0.001f + Random.nextFloat() * 0.004f
-                        score += 10
-                    }
+            if (ball.y > 1.05f) {
+                ball.y = -0.1f
+                ball.x = Random.nextFloat() * 0.8f + 0.1f
+                ball.speedY = 0.008f + (score / 10) * 0.001f + Random.nextFloat() * 0.004f
+                score += 10
+                onScoreChanged?.invoke(score)
+            }
 
-                    // Collision Detection with Rocket at bottom (y around 0.85f)
-                    val rocketY = 0.82f
-                    val distanceX = (ball.x - rocketXRatio)
-                    val distanceY = (ball.y - rocketY)
-                    val distance = hypot(distanceX, distanceY)
+            // Collision check with rocket
+            val rocketY = 0.82f
+            val distanceX = ball.x - rocketXRatio
+            val distanceY = ball.y - rocketY
+            val distance = hypot(distanceX, distanceY)
 
-                    if (distance < 0.08f) { // Collision hit radius
-                        isPlaying = false
-                        isGameOver = true
-                        if (score > highScore) {
-                            highScore = score
-                        }
-                    }
-                }
+            if (distance < 0.08f) {
+                isPlaying = false
+                isGameOver = true
+                onGameOverState?.invoke(score)
+                break
             }
         }
     }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!isPlaying) return super.onTouchEvent(event)
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                lastTouchX = event.x
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.x - lastTouchX
+                lastTouchX = event.x
+                if (width > 0) {
+                    val deltaRatio = dx / width.toFloat()
+                    rocketXRatio = (rocketXRatio + deltaRatio).coerceIn(0.08f, 0.92f)
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                performClick()
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+
+        if (w == 0f || h == 0f) return
+
+        // 1. Draw Starry Space Background
+        drawStars(canvas, w, h)
+
+        // 2. Draw Falling Balls
+        if (isPlaying || isGameOver) {
+            for (ball in balls) {
+                val cx = ball.x * w
+                val cy = ball.y * h
+
+                ballPaint.shader = RadialGradient(
+                    cx, cy, ball.radius * 1.2f,
+                    intColorsOf(android.graphics.Color.WHITE, ball.color),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(cx, cy, ball.radius, ballPaint)
+            }
+        }
+
+        // 3. Draw Rocket at Bottom
+        val rocketCx = rocketXRatio * w
+        val rocketCy = 0.82f * h
+        drawRocket(canvas, rocketCx, rocketCy, if (isPlaying) flameScale else 0f)
+    }
+
+    private fun drawStars(canvas: Canvas, w: Float, h: Float) {
+        val starCoords = listOf(
+            floatArrayOf(w * 0.15f, h * 0.1f),
+            floatArrayOf(w * 0.85f, h * 0.18f),
+            floatArrayOf(w * 0.4f, h * 0.25f),
+            floatArrayOf(w * 0.7f, h * 0.35f),
+            floatArrayOf(w * 0.25f, h * 0.5f),
+            floatArrayOf(w * 0.9f, h * 0.65f),
+            floatArrayOf(w * 0.1f, h * 0.75f),
+            floatArrayOf(w * 0.6f, h * 0.85f)
+        )
+        for (coord in starCoords) {
+            canvas.drawCircle(coord[0], coord[1], 3f, starPaint)
+        }
+    }
+
+    private fun drawRocket(canvas: Canvas, cx: Float, cy: Float, flameScale: Float) {
+        val rocketWidth = 44f
+        val rocketHeight = 70f
+
+        // 1. Engine Flame
+        if (flameScale > 0f) {
+            val flamePath = Path().apply {
+                moveTo(cx - 12f, cy + rocketHeight / 2f)
+                lineTo(cx, cy + rocketHeight / 2f + (25f * flameScale))
+                lineTo(cx + 12f, cy + rocketHeight / 2f)
+                close()
+            }
+            flamePaint.shader = LinearGradient(
+                cx, cy + rocketHeight / 2f,
+                cx, cy + rocketHeight / 2f + (25f * flameScale),
+                0xFFFFD700.toInt(), 0xFFFF2A6D.toInt(),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawPath(flamePath, flamePaint)
+        }
+
+        // 2. Wings
+        val leftWing = Path().apply {
+            moveTo(cx - 10f, cy + 10f)
+            lineTo(cx - rocketWidth / 2f - 12f, cy + rocketHeight / 2f)
+            lineTo(cx - 10f, cy + rocketHeight / 2f)
+            close()
+        }
+        val rightWing = Path().apply {
+            moveTo(cx + 10f, cy + 10f)
+            lineTo(cx + rocketWidth / 2f + 12f, cy + rocketHeight / 2f)
+            lineTo(cx + 10f, cy + rocketHeight / 2f)
+            close()
+        }
+        wingPaint.color = 0xFF7B2CBF.toInt()
+        canvas.drawPath(leftWing, wingPaint)
+        canvas.drawPath(rightWing, wingPaint)
+
+        // 3. Rocket Body
+        val bodyPath = Path().apply {
+            moveTo(cx, cy - rocketHeight / 2f - 10f)
+            quadTo(
+                cx + rocketWidth / 2f, cy - 10f,
+                cx + rocketWidth / 2f - 4f, cy + rocketHeight / 2f
+            )
+            lineTo(cx - rocketWidth / 2f + 4f, cy + rocketHeight / 2f)
+            quadTo(
+                cx - rocketWidth / 2f, cy - 10f,
+                cx, cy - rocketHeight / 2f - 10f
+            )
+            close()
+        }
+        bodyPaint.shader = LinearGradient(
+            cx, cy - rocketHeight / 2f - 10f,
+            cx, cy + rocketHeight / 2f,
+            0xFF00E5FF.toInt(), android.graphics.Color.WHITE,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(bodyPath, bodyPaint)
+
+        // 4. Cockpit Window
+        windowFillPaint.color = 0xFF090D16.toInt()
+        canvas.drawCircle(cx, cy - 8f, 10f, windowFillPaint)
+
+        windowStrokePaint.color = 0xFF00E5FF.toInt()
+        canvas.drawCircle(cx, cy - 8f, 10f, windowStrokePaint)
+    }
+
+    private fun intColorsOf(c1: Int, c2: Int): IntArray {
+        return intArrayOf(c1, c2)
+    }
+}
+
+@Composable
+fun RocketGameScreen(modifier: Modifier = Modifier) {
+    var score by remember { mutableIntStateOf(0) }
+    var highScore by remember { mutableIntStateOf(0) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var isGameOver by remember { mutableStateOf(false) }
+
+    var gameViewRef by remember { mutableStateOf<RocketGameView?>(null) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF090D16))
-            .pointerInput(isPlaying) {
-                if (isPlaying) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        val newRatio = rocketXRatio + (dragAmount.x / size.width)
-                        rocketXRatio = newRatio.coerceIn(0.08f, 0.92f)
-                    }
-                }
-            }
     ) {
-        // Starry Background & Game Canvas
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val width = size.width
-            val height = size.height
-
-            // Background twinkling stars
-            drawStars(width, height)
-
-            // Draw Balls
-            if (isPlaying || isGameOver) {
-                for (ball in balls) {
-                    val cx = ball.x * width
-                    val cy = ball.y * height
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color.White, ball.color),
-                            center = Offset(cx, cy),
-                            radius = ball.radius * 1.2f
-                        ),
-                        radius = ball.radius,
-                        center = Offset(cx, cy)
-                    )
+        // Custom RocketGameView
+        AndroidView(
+            factory = { context ->
+                RocketGameView(context).also { view ->
+                    view.onScoreChanged = { newScore ->
+                        score = newScore
+                    }
+                    view.onGameOverState = { finalScore ->
+                        isPlaying = false
+                        isGameOver = true
+                        if (finalScore > highScore) highScore = finalScore
+                    }
+                    gameViewRef = view
                 }
-            }
-
-            // Draw Rocket at bottom (rocketXRatio, 0.82f height)
-            val rocketCx = rocketXRatio * width
-            val rocketCy = 0.82f * height
-            drawRocket(
-                cx = rocketCx,
-                cy = rocketCy,
-                flameScale = if (isPlaying) flameScale else 0f
-            )
-        }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
 
         // Top Header: Score & Controls
         Row(
@@ -279,11 +462,14 @@ fun RocketGameScreen(modifier: Modifier = Modifier) {
         }
 
         // Start / Game Over Overlay Modal
-        if (!isPlaying) {
+        AnimatedVisibility(
+            visible = !isPlaying,
+            enter = fadeIn() + scaleIn(),
+            exit = fadeOut() + scaleOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
             Card(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(32.dp),
+                modifier = Modifier.padding(32.dp),
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
                 elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
@@ -324,7 +510,11 @@ fun RocketGameScreen(modifier: Modifier = Modifier) {
                     Spacer(modifier = Modifier.height(20.dp))
 
                     Button(
-                        onClick = { resetGame() },
+                        onClick = {
+                            isPlaying = true
+                            isGameOver = false
+                            gameViewRef?.startGame()
+                        },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF00E5FF),
                             contentColor = Color(0xFF090D16)
@@ -346,97 +536,4 @@ fun RocketGameScreen(modifier: Modifier = Modifier) {
             }
         }
     }
-}
-
-// Draw static space stars background
-private fun DrawScope.drawStars(width: Float, height: Float) {
-    val starCoords = listOf(
-        Offset(width * 0.15f, height * 0.1f),
-        Offset(width * 0.85f, height * 0.18f),
-        Offset(width * 0.4f, height * 0.25f),
-        Offset(width * 0.7f, height * 0.35f),
-        Offset(width * 0.25f, height * 0.5f),
-        Offset(width * 0.9f, height * 0.65f),
-        Offset(width * 0.1f, height * 0.75f),
-        Offset(width * 0.6f, height * 0.85f)
-    )
-    for (coord in starCoords) {
-        drawCircle(
-            color = Color.White.copy(alpha = 0.5f),
-            radius = 3f,
-            center = coord
-        )
-    }
-}
-
-// Draw Rocket with wings, window, and animated engine flame
-private fun DrawScope.drawRocket(cx: Float, cy: Float, flameScale: Float) {
-    val rocketWidth = 44f
-    val rocketHeight = 70f
-
-    // 1. Engine Flame (Yellow & Neon Red)
-    if (flameScale > 0f) {
-        val flamePath = Path().apply {
-            moveTo(cx - 12f, cy + rocketHeight / 2f)
-            lineTo(cx, cy + rocketHeight / 2f + (25f * flameScale))
-            lineTo(cx + 12f, cy + rocketHeight / 2f)
-            close()
-        }
-        drawPath(
-            path = flamePath,
-            brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFFFFD700), Color(0xFFFF2A6D))
-            )
-        )
-    }
-
-    // 2. Rocket Side Wings (Purple)
-    val leftWing = Path().apply {
-        moveTo(cx - 10f, cy + 10f)
-        lineTo(cx - rocketWidth / 2f - 12f, cy + rocketHeight / 2f)
-        lineTo(cx - 10f, cy + rocketHeight / 2f)
-        close()
-    }
-    val rightWing = Path().apply {
-        moveTo(cx + 10f, cy + 10f)
-        lineTo(cx + rocketWidth / 2f + 12f, cy + rocketHeight / 2f)
-        lineTo(cx + 10f, cy + rocketHeight / 2f)
-        close()
-    }
-    drawPath(leftWing, color = Color(0xFF7B2CBF))
-    drawPath(rightWing, color = Color(0xFF7B2CBF))
-
-    // 3. Rocket Body (Sleek White & Cyan nose)
-    val bodyPath = Path().apply {
-        moveTo(cx, cy - rocketHeight / 2f - 10f) // Nose tip
-        quadraticTo(
-            cx + rocketWidth / 2f, cy - 10f,
-            cx + rocketWidth / 2f - 4f, cy + rocketHeight / 2f
-        )
-        lineTo(cx - rocketWidth / 2f + 4f, cy + rocketHeight / 2f)
-        quadraticTo(
-            cx - rocketWidth / 2f, cy - 10f,
-            cx, cy - rocketHeight / 2f - 10f
-        )
-        close()
-    }
-    drawPath(
-        path = bodyPath,
-        brush = Brush.verticalGradient(
-            colors = listOf(Color(0xFF00E5FF), Color.White)
-        )
-    )
-
-    // 4. Cockpit Circular Window (Dark Blue with Ring)
-    drawCircle(
-        color = Color(0xFF090D16),
-        radius = 10f,
-        center = Offset(cx, cy - 8f)
-    )
-    drawCircle(
-        color = Color(0xFF00E5FF),
-        radius = 10f,
-        center = Offset(cx, cy - 8f),
-        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
-    )
 }

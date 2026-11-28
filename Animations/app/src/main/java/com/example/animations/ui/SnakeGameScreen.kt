@@ -1,5 +1,13 @@
 package com.example.animations.ui
 
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -13,10 +21,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +53,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,17 +61,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.cos
@@ -100,6 +100,279 @@ private data class SnakeFloatingText(
     var alpha: Float,
     val color: Color
 )
+
+/**
+ * Custom SurfaceView to perform game rendering on a dedicated hardware thread.
+ */
+private class SnakeGameSurfaceView(
+    context: Context,
+    private val onSwipeDirection: (SnakeDirection) -> Unit
+) : SurfaceView(context), SurfaceHolder.Callback {
+
+    private var renderThread: Thread? = null
+    @Volatile private var isRunning = false
+
+    private var touchStartX = 0f
+    private var touchStartY = 0f
+
+    // Surface Render State
+    @Volatile private var snakeList: List<SnakePoint> = emptyList()
+    @Volatile private var foodPoint: SnakePoint = SnakePoint(9, 6)
+    @Volatile private var isGolden: Boolean = false
+    @Volatile private var headRotation: Float = 0f
+    @Volatile private var foodScale: Float = 1f
+    @Volatile private var gridAlpha: Float = 0.2f
+    @Volatile private var particlesList: List<SnakeParticle> = emptyList()
+    @Volatile private var floatingTextList: List<SnakeFloatingText> = emptyList()
+
+    private val gridPaint = Paint().apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        isAntiAlias = true
+    }
+
+    private val foodGlowPaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+
+    private val foodPaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+
+    private val snakeHeadPaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+        color = 0xFF0284C7.toInt()
+    }
+
+    private val eyeWhitePaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+        color = android.graphics.Color.WHITE
+    }
+
+    private val eyeDarkPaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+        color = 0xFF0F172A.toInt()
+    }
+
+    private val bodyPaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+
+    private val particlePaint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+
+    private val textPaint = Paint().apply {
+        textSize = 42f
+        typeface = Typeface.DEFAULT_BOLD
+        isAntiAlias = true
+        textAlign = Paint.Align.CENTER
+    }
+
+    init {
+        holder.addCallback(this)
+    }
+
+    fun updateRenderState(
+        snake: List<SnakePoint>,
+        food: SnakePoint,
+        isGoldenFood: Boolean,
+        animatedRotation: Float,
+        pulseScale: Float,
+        gridGlowAlpha: Float,
+        particles: List<SnakeParticle>,
+        floatingTexts: List<SnakeFloatingText>
+    ) {
+        this.snakeList = snake
+        this.foodPoint = food
+        this.isGolden = isGoldenFood
+        this.headRotation = animatedRotation
+        this.foodScale = pulseScale
+        this.gridAlpha = gridGlowAlpha
+        this.particlesList = particles
+        this.floatingTextList = floatingTexts
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        isRunning = true
+        renderThread = Thread {
+            while (isRunning) {
+                val canvas: Canvas? = holder.lockCanvas()
+                if (canvas != null) {
+                    try {
+                        renderFrame(canvas)
+                    } finally {
+                        holder.unlockCanvasAndPost(canvas)
+                    }
+                }
+                try {
+                    Thread.sleep(16) // ~60 FPS
+                } catch (e: InterruptedException) {
+                    break
+                }
+            }
+        }
+        renderThread?.start()
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        isRunning = false
+        var retry = true
+        while (retry) {
+            try {
+                renderThread?.join()
+                retry = false
+            } catch (_: InterruptedException) {
+                // retry joining thread
+            }
+        }
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                touchStartX = event.x
+                touchStartY = event.y
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                performClick()
+                val dx = event.x - touchStartX
+                val dy = event.y - touchStartY
+                if (abs(dx) > abs(dy) && abs(dx) > 30) {
+                    if (dx > 0) onSwipeDirection(SnakeDirection.RIGHT)
+                    else onSwipeDirection(SnakeDirection.LEFT)
+                } else if (abs(dy) > abs(dx) && abs(dy) > 30) {
+                    if (dy > 0) onSwipeDirection(SnakeDirection.DOWN)
+                    else onSwipeDirection(SnakeDirection.UP)
+                }
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun renderFrame(canvas: Canvas) {
+        val width = canvas.width.toFloat()
+        val height = canvas.height.toFloat()
+
+        // 1. Background Fill
+        canvas.drawColor(Color(0xFF020617).toArgb())
+
+        val cellWidth = width / GRID_COLUMNS
+        val cellHeight = height / GRID_ROWS
+
+        // 2. Grid Lines
+        gridPaint.color = android.graphics.Color.argb(
+            (gridAlpha * 255).toInt().coerceIn(0, 255),
+            30, 41, 59
+        )
+        for (col in 0..GRID_COLUMNS) {
+            val x = col * cellWidth
+            canvas.drawLine(x, 0f, x, height, gridPaint)
+        }
+        for (row in 0..GRID_ROWS) {
+            val y = row * cellHeight
+            canvas.drawLine(0f, y, width, y, gridPaint)
+        }
+
+        // 3. Draw Food with Pulsing Glow
+        val foodCenterX = (foodPoint.x + 0.5f) * cellWidth
+        val foodCenterY = (foodPoint.y + 0.5f) * cellHeight
+        val baseFoodRadius = (minOf(cellWidth, cellHeight) / 2.2f) * foodScale
+        val foodColorInt = if (isGolden) Color(0xFFFFD700).toArgb() else Color(0xFFFF3D00).toArgb()
+        val foodGlowInt = if (isGolden) Color(0x66FFD700).toArgb() else Color(0x66FF3D00).toArgb()
+
+        foodGlowPaint.color = foodGlowInt
+        canvas.drawCircle(foodCenterX, foodCenterY, baseFoodRadius * 1.5f, foodGlowPaint)
+
+        foodPaint.color = foodColorInt
+        canvas.drawCircle(foodCenterX, foodCenterY, baseFoodRadius, foodPaint)
+
+        // 4. Draw Snake Body & Head
+        val currentSnake = snakeList
+        val snakeSize = currentSnake.size
+
+        currentSnake.forEachIndexed { index, point ->
+            val px = point.x * cellWidth
+            val py = point.y * cellHeight
+
+            if (index == 0) {
+                // Head with Rotation
+                val headCenterX = px + cellWidth / 2f
+                val headCenterY = py + cellHeight / 2f
+
+                canvas.save()
+                canvas.rotate(headRotation, headCenterX, headCenterY)
+
+                val headRect = RectF(
+                    px + 2f,
+                    py + 2f,
+                    px + cellWidth - 2f,
+                    py + cellHeight - 2f
+                )
+                canvas.drawRoundRect(headRect, cellWidth / 3f, cellHeight / 3f, snakeHeadPaint)
+
+                // Eyes
+                val eyeRadius = cellWidth * 0.12f
+                val eyeY = py + cellHeight * 0.28f
+
+                // Left Eye
+                canvas.drawCircle(px + cellWidth * 0.3f, eyeY, eyeRadius, eyeWhitePaint)
+                canvas.drawCircle(px + cellWidth * 0.3f, eyeY - 1f, eyeRadius * 0.5f, eyeDarkPaint)
+
+                // Right Eye
+                canvas.drawCircle(px + cellWidth * 0.7f, eyeY, eyeRadius, eyeWhitePaint)
+                canvas.drawCircle(px + cellWidth * 0.7f, eyeY - 1f, eyeRadius * 0.5f, eyeDarkPaint)
+
+                canvas.restore()
+            } else {
+                // Body Segment
+                val fraction = 1f - (index.toFloat() / snakeSize * 0.5f)
+                val g = (217 * fraction).toInt().coerceIn(0, 255)
+                val b = (255 * fraction).toInt().coerceIn(0, 255)
+                bodyPaint.color = android.graphics.Color.rgb(0, g, b)
+
+                val inset = (index.toFloat() / snakeSize * 2f).coerceAtMost(cellWidth / 4f)
+                val bodyRect = RectF(
+                    px + 2f + inset,
+                    py + 2f + inset,
+                    px + cellWidth - 2f - inset,
+                    py + cellHeight - 2f - inset
+                )
+                canvas.drawRoundRect(bodyRect, cellWidth / 4f, cellHeight / 4f, bodyPaint)
+            }
+        }
+
+        // 5. Draw Particle FX
+        particlesList.forEach { p ->
+            particlePaint.color = p.color.toArgb()
+            particlePaint.alpha = (p.alpha.coerceIn(0f, 1f) * 255).toInt()
+            canvas.drawCircle(p.x, p.y, p.size, particlePaint)
+        }
+
+        // 6. Draw Floating Score Text FX
+        floatingTextList.forEach { t ->
+            textPaint.color = t.color.toArgb()
+            textPaint.alpha = (t.alpha.coerceIn(0f, 1f) * 255).toInt()
+            canvas.drawText(t.text, t.x, t.y, textPaint)
+        }
+    }
+}
 
 @Composable
 fun SnakeGameScreen(modifier: Modifier = Modifier) {
@@ -314,7 +587,6 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
                 score += pointsAdded
                 val foodColor = if (isGoldenFood) Color(0xFFFFD700) else Color(0xFFFF3D00)
 
-                // We will calculate cell size dynamically during render or estimate
                 val cellW = 40f
                 val cellH = 40f
                 triggerFoodParticles(food, cellW, cellH, foodColor)
@@ -377,7 +649,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
                 }
 
                 Text(
-                    text = "NEON SNAKE",
+                    text = "SURFACE SNAKE",
                     color = Color(0xFF38BDF8),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Black
@@ -400,7 +672,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        // Main Game Canvas & Overlay Container
+        // Main SurfaceView Container
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -409,160 +681,33 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
                 .border(2.dp, Color(0xFF334155), RoundedCornerShape(16.dp))
                 .background(Color(0xFF020617))
         ) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(isPlaying) {
-                        if (!isPlaying) return@pointerInput
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            val (dx, dy) = dragAmount
-                            if (abs(dx) > abs(dy)) {
-                                if (dx > 10 && currentDirection != SnakeDirection.LEFT) {
-                                    nextDirection = SnakeDirection.RIGHT
-                                } else if (dx < -10 && currentDirection != SnakeDirection.RIGHT) {
-                                    nextDirection = SnakeDirection.LEFT
-                                }
-                            } else {
-                                if (dy > 10 && currentDirection != SnakeDirection.UP) {
-                                    nextDirection = SnakeDirection.DOWN
-                                } else if (dy < -10 && currentDirection != SnakeDirection.DOWN) {
-                                    nextDirection = SnakeDirection.UP
-                                }
+            AndroidView(
+                factory = { context ->
+                    SnakeGameSurfaceView(context) { dir ->
+                        if (isPlaying) {
+                            when (dir) {
+                                SnakeDirection.UP -> if (currentDirection != SnakeDirection.DOWN) nextDirection = SnakeDirection.UP
+                                SnakeDirection.DOWN -> if (currentDirection != SnakeDirection.UP) nextDirection = SnakeDirection.DOWN
+                                SnakeDirection.LEFT -> if (currentDirection != SnakeDirection.RIGHT) nextDirection = SnakeDirection.LEFT
+                                SnakeDirection.RIGHT -> if (currentDirection != SnakeDirection.LEFT) nextDirection = SnakeDirection.RIGHT
                             }
                         }
                     }
-            ) {
-                val cellWidth = size.width / GRID_COLUMNS
-                val cellHeight = size.height / GRID_ROWS
-
-                // 1. Draw Grid Lines with pulsing alpha
-                val gridColor = Color(0xFF1E293B).copy(alpha = gridGlowAlpha)
-                for (col in 0..GRID_COLUMNS) {
-                    val x = col * cellWidth
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(x, 0f),
-                        end = Offset(x, size.height),
-                        strokeWidth = 1f
+                },
+                update = { surfaceView ->
+                    surfaceView.updateRenderState(
+                        snake = snake,
+                        food = food,
+                        isGoldenFood = isGoldenFood,
+                        animatedRotation = animatedHeadRotation,
+                        pulseScale = foodPulseScale,
+                        gridGlowAlpha = gridGlowAlpha,
+                        particles = particles.toList(),
+                        floatingTexts = floatingTexts.toList()
                     )
-                }
-                for (row in 0..GRID_ROWS) {
-                    val y = row * cellHeight
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 1f
-                    )
-                }
-
-                // 2. Draw Food with Pulsing Glow & Scale
-                val foodCenterX = (food.x + 0.5f) * cellWidth
-                val foodCenterY = (food.y + 0.5f) * cellHeight
-                val baseFoodRadius = (cellWidth.coerceAtMost(cellHeight) / 2.2f) * foodPulseScale
-                val foodColor = if (isGoldenFood) Color(0xFFFFD700) else Color(0xFFFF3D00)
-                val foodGlowColor = if (isGoldenFood) Color(0x66FFD700) else Color(0x66FF3D00)
-
-                // Food Outer Glow Ring
-                drawCircle(
-                    color = foodGlowColor,
-                    radius = baseFoodRadius * 1.5f,
-                    center = Offset(foodCenterX, foodCenterY)
-                )
-
-                // Food Main Body
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White, foodColor),
-                        center = Offset(foodCenterX - baseFoodRadius * 0.3f, foodCenterY - baseFoodRadius * 0.3f),
-                        radius = baseFoodRadius
-                    ),
-                    radius = baseFoodRadius,
-                    center = Offset(foodCenterX, foodCenterY)
-                )
-
-                // 3. Draw Snake Body & Head
-                val bodyGradientColors = listOf(Color(0xFF00E5FF), Color(0xFF3B82F6), Color(0xFF1D4ED8))
-                val snakeSize = snake.size
-
-                snake.forEachIndexed { index, point ->
-                    val px = point.x * cellWidth
-                    val py = point.y * cellHeight
-
-                    if (index == 0) {
-                        // Draw Head with Rotation
-                        val headCenterX = px + cellWidth / 2f
-                        val headCenterY = py + cellHeight / 2f
-
-                        rotate(degrees = animatedHeadRotation, pivot = Offset(headCenterX, headCenterY)) {
-                            // Head Base Capsule / Rounded Box
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(Color(0xFF22D3EE), Color(0xFF0284C7))
-                                ),
-                                topLeft = Offset(px + 2f, py + 2f),
-                                size = Size(cellWidth - 4f, cellHeight - 4f),
-                                cornerRadius = CornerRadius(cellWidth / 3f, cellHeight / 3f)
-                            )
-
-                            // Snake Head Glowing Eyes
-                            val eyeRadius = cellWidth * 0.12f
-                            val eyeY = py + cellHeight * 0.28f
-
-                            // Left Eye
-                            drawCircle(
-                                color = Color.White,
-                                radius = eyeRadius,
-                                center = Offset(px + cellWidth * 0.3f, eyeY)
-                            )
-                            drawCircle(
-                                color = Color(0xFF0F172A),
-                                radius = eyeRadius * 0.5f,
-                                center = Offset(px + cellWidth * 0.3f, eyeY - 1f)
-                            )
-
-                            // Right Eye
-                            drawCircle(
-                                color = Color.White,
-                                radius = eyeRadius,
-                                center = Offset(px + cellWidth * 0.7f, eyeY)
-                            )
-                            drawCircle(
-                                color = Color(0xFF0F172A),
-                                radius = eyeRadius * 0.5f,
-                                center = Offset(px + cellWidth * 0.7f, eyeY - 1f)
-                            )
-                        }
-                    } else {
-                        // Body Segment (fades slightly towards tail)
-                        val fraction = 1f - (index.toFloat() / snakeSize * 0.5f)
-                        val segmentColor = Color(
-                            red = 0.0f,
-                            green = 0.85f * fraction,
-                            blue = 1.0f,
-                            alpha = 1.0f
-                        )
-
-                        val inset = (index.toFloat() / snakeSize * 2f).coerceAtMost(cellWidth / 4f)
-                        drawRoundRect(
-                            color = segmentColor,
-                            topLeft = Offset(px + 2f + inset, py + 2f + inset),
-                            size = Size(cellWidth - 4f - inset * 2, cellHeight - 4f - inset * 2),
-                            cornerRadius = CornerRadius(cellWidth / 4f, cellHeight / 4f)
-                        )
-                    }
-                }
-
-                // 4. Draw Particle Effects
-                particles.forEach { p ->
-                    drawCircle(
-                        color = p.color.copy(alpha = p.alpha.coerceIn(0f, 1f)),
-                        radius = p.size,
-                        center = Offset(p.x, p.y)
-                    )
-                }
-            }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
 
             // Start Game Overlay
             androidx.compose.animation.AnimatedVisibility(
@@ -582,16 +727,16 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "🐍 NEON SNAKE",
+                            text = "🐍 SURFACE SNAKE",
                             color = Color(0xFF00E5FF),
-                            fontSize = 28.sp,
+                            fontSize = 26.sp,
                             fontWeight = FontWeight.Black
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Swipe canvas or use D-Pad to move!",
+                            text = "Powered by SurfaceView hardware thread!",
                             color = Color(0xFF94A3B8),
-                            fontSize = 14.sp
+                            fontSize = 13.sp
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         Button(
