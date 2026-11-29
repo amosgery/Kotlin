@@ -23,16 +23,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 
+/**
+ * Sealed class representing the top-level bottom navigation destinations in the app.
+ *
+ * @property title The display title of the navigation item.
+ * @property icon The vector icon representing the navigation item.
+ */
 sealed class NavItem(
     val title: String,
     val icon: ImageVector,
 ) {
+    /** Home screen destination item. */
     object Home : NavItem("Home", Icons.Default.Home)
+
+    /** Running Man / Runner Dash game destination item. */
     object Runner : NavItem("Runner Dash", Icons.Default.Star)
+
+    /** Rocket game destination item. */
     object Game : NavItem("Rocket Game", Icons.Default.PlayArrow)
+
+    /** Neon Snake game destination item. */
     object Snake : NavItem("Snake Game", Icons.Default.Refresh)
 }
 
+/**
+ * Main composable screen displaying the bottom navigation bar and rendering the active screen destination.
+ *
+ * @param modifier Optional [Modifier] for configuring layout behavior.
+ */
 @Composable
 fun MainScreen(modifier: Modifier = Modifier) {
     var selectedItem by remember { mutableStateOf<NavItem>(NavItem.Home) }
@@ -57,7 +75,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     )
                 }
             }
-        }
+        },
     ) { innerPadding ->
         when (selectedItem) {
             NavItem.Runner -> {
@@ -74,11 +92,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "${selectedItem.title} Screen",
-                        style = MaterialTheme.typography.headlineMedium
+                        style = MaterialTheme.typography.headlineMedium,
                     )
                 }
             }

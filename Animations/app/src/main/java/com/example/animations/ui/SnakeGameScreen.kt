@@ -5,10 +5,10 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -37,12 +37,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.core.graphics.withRotation
+import kotlin.time.Duration.Companion.milliseconds
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -73,16 +75,36 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-// Grid configuration
+// Grid configuration constants
 private const val GRID_COLUMNS = 18
 private const val GRID_ROWS = 24
 
+/**
+ * Data class representing a point on the discrete grid.
+ *
+ * @property x Grid column index.
+ * @property y Grid row index.
+ */
 private data class SnakePoint(val x: Int, val y: Int)
 
+/**
+ * Enum representing possible movement directions for the snake.
+ */
 private enum class SnakeDirection {
     UP, DOWN, LEFT, RIGHT
 }
 
+/**
+ * Data class representing an explosion particle effect when food is eaten.
+ *
+ * @property x Horizontal pixel coordinate.
+ * @property y Vertical pixel coordinate.
+ * @property vx Horizontal velocity component.
+ * @property vy Vertical velocity component.
+ * @property color Particle color.
+ * @property alpha Particle opacity level (0.0 to 1.0).
+ * @property size Particle radius size in pixels.
+ */
 private data class SnakeParticle(
     var x: Float,
     var y: Float,
@@ -90,24 +112,40 @@ private data class SnakeParticle(
     var vy: Float,
     val color: Color,
     var alpha: Float,
-    var size: Float
+    var size: Float,
 )
 
+/**
+ * Data class representing a floating score text animation item.
+ *
+ * @property text The score string displayed (e.g. "+10", "+25").
+ * @property x Horizontal pixel coordinate.
+ * @property y Vertical pixel coordinate.
+ * @property alpha Opacity level (0.0 to 1.0).
+ * @property color Text display color.
+ */
 private data class SnakeFloatingText(
     val text: String,
     var x: Float,
     var y: Float,
     var alpha: Float,
-    val color: Color
+    val color: Color,
 )
 
 /**
- * Custom SurfaceView to perform game rendering on a dedicated hardware thread.
+ * Custom Android [SurfaceView] managing a dedicated hardware rendering thread for the Snake Game.
+ *
+ * @param context The application context.
+ * @param attrs AttributeSet for XML tools/inflation.
+ * @param defStyleAttr Default style attribute.
+ * @param onSwipeDirection Callback triggered when user performs a swipe gesture.
  */
-private class SnakeGameSurfaceView(
+private class SnakeGameSurfaceView @JvmOverloads constructor(
     context: Context,
-    private val onSwipeDirection: (SnakeDirection) -> Unit
-) : SurfaceView(context), SurfaceHolder.Callback {
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0,
+    private val onSwipeDirection: (SnakeDirection) -> Unit = {},
+) : SurfaceView(context, attrs, defStyleAttr), SurfaceHolder.Callback {
 
     private var renderThread: Thread? = null
     @Volatile private var isRunning = false
@@ -180,6 +218,18 @@ private class SnakeGameSurfaceView(
         holder.addCallback(this)
     }
 
+    /**
+     * Updates internal state variables consumed by the surface render loop.
+     *
+     * @param snake Current list of snake body segment coordinates.
+     * @param food Current food coordinate.
+     * @param isGoldenFood Whether current food is golden bonus food.
+     * @param animatedRotation Animated head rotation angle.
+     * @param pulseScale Animated food pulse scale.
+     * @param gridGlowAlpha Animated grid line alpha opacity.
+     * @param particles Active particle effects.
+     * @param floatingTexts Active floating score texts.
+     */
     fun updateRenderState(
         snake: List<SnakePoint>,
         food: SnakePoint,
@@ -188,7 +238,7 @@ private class SnakeGameSurfaceView(
         pulseScale: Float,
         gridGlowAlpha: Float,
         particles: List<SnakeParticle>,
-        floatingTexts: List<SnakeFloatingText>
+        floatingTexts: List<SnakeFloatingText>,
     ) {
         this.snakeList = snake
         this.foodPoint = food
@@ -200,6 +250,7 @@ private class SnakeGameSurfaceView(
         this.floatingTextList = floatingTexts
     }
 
+    /** Called when the Surface is created; initializes and starts the ~60FPS rendering thread loop. */
     override fun surfaceCreated(holder: SurfaceHolder) {
         isRunning = true
         renderThread = Thread {
@@ -214,7 +265,7 @@ private class SnakeGameSurfaceView(
                 }
                 try {
                     Thread.sleep(16) // ~60 FPS
-                } catch (e: InterruptedException) {
+                } catch (_: InterruptedException) {
                     break
                 }
             }
@@ -222,8 +273,10 @@ private class SnakeGameSurfaceView(
         renderThread?.start()
     }
 
+    /** Called when surface dimensions or format change. */
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
 
+    /** Called when the Surface is being destroyed; stops and waits for the rendering thread. */
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         isRunning = false
         var retry = true
@@ -237,11 +290,13 @@ private class SnakeGameSurfaceView(
         }
     }
 
+    /** Accessibility helper for click events. */
     override fun performClick(): Boolean {
         super.performClick()
         return true
     }
 
+    /** Handles touch swipe gestures for directional controls. */
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
@@ -253,10 +308,10 @@ private class SnakeGameSurfaceView(
                 performClick()
                 val dx = event.x - touchStartX
                 val dy = event.y - touchStartY
-                if (abs(dx) > abs(dy) && abs(dx) > 30) {
+                if ((abs(dx) > abs(dy)) && (abs(dx) > 30)) {
                     if (dx > 0) onSwipeDirection(SnakeDirection.RIGHT)
                     else onSwipeDirection(SnakeDirection.LEFT)
-                } else if (abs(dy) > abs(dx) && abs(dy) > 30) {
+                } else if ((abs(dy) > abs(dx)) && (abs(dy) > 30)) {
                     if (dy > 0) onSwipeDirection(SnakeDirection.DOWN)
                     else onSwipeDirection(SnakeDirection.UP)
                 }
@@ -266,6 +321,11 @@ private class SnakeGameSurfaceView(
         return super.onTouchEvent(event)
     }
 
+    /**
+     * Draws background, grid lines, food, snake, particles, and floating text on native [canvas].
+     *
+     * @param canvas Target native [Canvas] locked from [SurfaceHolder].
+     */
     private fun renderFrame(canvas: Canvas) {
         val width = canvas.width.toFloat()
         val height = canvas.height.toFloat()
@@ -316,33 +376,30 @@ private class SnakeGameSurfaceView(
                 val headCenterX = px + cellWidth / 2f
                 val headCenterY = py + cellHeight / 2f
 
-                canvas.save()
-                canvas.rotate(headRotation, headCenterX, headCenterY)
+                canvas.withRotation(headRotation, headCenterX, headCenterY) {
+                    val headRect = RectF(
+                        px + 2f,
+                        py + 2f,
+                        px + cellWidth - 2f,
+                        py + cellHeight - 2f
+                    )
+                    drawRoundRect(headRect, cellWidth / 3f, cellHeight / 3f, snakeHeadPaint)
 
-                val headRect = RectF(
-                    px + 2f,
-                    py + 2f,
-                    px + cellWidth - 2f,
-                    py + cellHeight - 2f
-                )
-                canvas.drawRoundRect(headRect, cellWidth / 3f, cellHeight / 3f, snakeHeadPaint)
+                    // Eyes
+                    val eyeRadius = cellWidth * 0.12f
+                    val eyeY = py + cellHeight * 0.28f
 
-                // Eyes
-                val eyeRadius = cellWidth * 0.12f
-                val eyeY = py + cellHeight * 0.28f
+                    // Left Eye
+                    drawCircle(px + cellWidth * 0.3f, eyeY, eyeRadius, eyeWhitePaint)
+                    drawCircle(px + cellWidth * 0.3f, eyeY - 1f, eyeRadius * 0.5f, eyeDarkPaint)
 
-                // Left Eye
-                canvas.drawCircle(px + cellWidth * 0.3f, eyeY, eyeRadius, eyeWhitePaint)
-                canvas.drawCircle(px + cellWidth * 0.3f, eyeY - 1f, eyeRadius * 0.5f, eyeDarkPaint)
-
-                // Right Eye
-                canvas.drawCircle(px + cellWidth * 0.7f, eyeY, eyeRadius, eyeWhitePaint)
-                canvas.drawCircle(px + cellWidth * 0.7f, eyeY - 1f, eyeRadius * 0.5f, eyeDarkPaint)
-
-                canvas.restore()
+                    // Right Eye
+                    drawCircle(px + cellWidth * 0.7f, eyeY, eyeRadius, eyeWhitePaint)
+                    drawCircle(px + cellWidth * 0.7f, eyeY - 1f, eyeRadius * 0.5f, eyeDarkPaint)
+                }
             } else {
                 // Body Segment
-                val fraction = 1f - (index.toFloat() / snakeSize * 0.5f)
+                val fraction = 1f - ((index.toFloat() / snakeSize) * 0.5f)
                 val g = (217 * fraction).toInt().coerceIn(0, 255)
                 val b = (255 * fraction).toInt().coerceIn(0, 255)
                 bodyPaint.color = android.graphics.Color.rgb(0, g, b)
@@ -374,12 +431,17 @@ private class SnakeGameSurfaceView(
     }
 }
 
+/**
+ * Composable screen for the Neon Snake Game embedding [SnakeGameSurfaceView] and hosting UI overlays and D-Pad.
+ *
+ * @param modifier Optional [Modifier] for layout configuration.
+ */
 @Composable
 fun SnakeGameScreen(modifier: Modifier = Modifier) {
     var score by remember { mutableIntStateOf(0) }
     var highScore by remember { mutableIntStateOf(0) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var isGameOver by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(value = false) }
+    var isGameOver by remember { mutableStateOf(value = false) }
 
     // Snake State
     var snake by remember {
@@ -452,7 +514,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
         label = "score_anim"
     )
 
-    // Reset Game Function
+    /** Resets snake body, score, movement direction, particle lists, and spawns new food. */
     fun resetGame() {
         snake = listOf(
             SnakePoint(9, 12),
@@ -466,7 +528,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
         particles.clear()
         floatingTexts.clear()
 
-        // Generate initial food
+        /** Helper generating random un-occupied grid point for food. */
         fun generateFood(): SnakePoint {
             var newFood: SnakePoint
             do {
@@ -481,11 +543,11 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
         isGoldenFood = Random.nextFloat() < 0.2f
     }
 
-    // Spawn Particles on eating food
+    /** Spawns explosive particle burst when food is collected. */
     fun triggerFoodParticles(foodPos: SnakePoint, cellWidth: Float, cellHeight: Float, color: Color) {
         val centerX = (foodPos.x + 0.5f) * cellWidth
         val centerY = (foodPos.y + 0.5f) * cellHeight
-        for (i in 0 until 18) {
+        repeat(18) {
             val angle = Random.nextFloat() * 2f * Math.PI.toFloat()
             val speed = Random.nextFloat() * 8f + 3f
             particles.add(
@@ -496,13 +558,13 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
                     vy = sin(angle) * speed,
                     color = color,
                     alpha = 1f,
-                    size = Random.nextFloat() * 10f + 4f
+                    size = Random.nextFloat() * 10f + 4f,
                 )
             )
         }
     }
 
-    // Spawn Floating Score Text FX
+    /** Spawns floating score text animation item. */
     fun triggerFloatingText(foodPos: SnakePoint, cellWidth: Float, cellHeight: Float, text: String, color: Color) {
         val centerX = (foodPos.x + 0.5f) * cellWidth
         val centerY = (foodPos.y + 0.5f) * cellHeight
@@ -512,7 +574,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
                 x = centerX,
                 y = centerY,
                 alpha = 1f,
-                color = color
+                color = color,
             )
         )
     }
@@ -520,7 +582,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
     // Particle FX update coroutine loop
     LaunchedEffect(isPlaying) {
         while (true) {
-            delay(16) // ~60 FPS update for particles
+            delay(16.milliseconds) // ~60 FPS update for particles
             val pIter = particles.iterator()
             while (pIter.hasNext()) {
                 val p = pIter.next()
@@ -550,7 +612,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
         if (!isPlaying || isGameOver) return@LaunchedEffect
 
         while (isPlaying && !isGameOver) {
-            delay(gameSpeedMs)
+            delay(gameSpeedMs.milliseconds)
 
             currentDirection = nextDirection
             val head = snake.first()
@@ -562,7 +624,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
             }
 
             // Check Wall Collision
-            if (newHead.x < 0 || newHead.x >= GRID_COLUMNS || newHead.y < 0 || newHead.y >= GRID_ROWS) {
+            if (newHead.x !in 0 until GRID_COLUMNS || newHead.y !in 0 until GRID_ROWS) {
                 isGameOver = true
                 isPlaying = false
                 if (score > highScore) highScore = score
@@ -641,7 +703,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "$animatedScore",
+                        text = animatedScore.toString(),
                         color = Color(0xFF00E5FF),
                         fontSize = 24.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -663,7 +725,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "$highScore",
+                        text = highScore.toString(),
                         color = Color(0xFFFFD700),
                         fontSize = 24.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -867,7 +929,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
                         .border(1.5.dp, Color(0xFF38BDF8), CircleShape)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.KeyboardArrowLeft,
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                         contentDescription = "Left",
                         tint = Color(0xFF00E5FF),
                         modifier = Modifier.size(32.dp)
@@ -889,7 +951,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
                         .border(1.5.dp, Color(0xFF38BDF8), CircleShape)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.KeyboardArrowRight,
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = "Right",
                         tint = Color(0xFF00E5FF),
                         modifier = Modifier.size(32.dp)

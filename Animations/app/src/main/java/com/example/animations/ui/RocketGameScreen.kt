@@ -52,17 +52,33 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.hypot
 import kotlin.random.Random
 
-private data class ViewGameBall(
+/**
+ * Data class representing a falling energy ball obstacle in the Rocket Game.
+ *
+ * @property x Normalized horizontal X position (0.0 to 1.0).
+ * @property y Normalized vertical Y position (0.0 to 1.0).
+ * @property radius Radius of the ball in pixels.
+ * @property speedY Downward movement speed.
+ * @property speedX Horizontal movement speed.
+ * @property color Color integer of the ball.
+ */
+private class ViewGameBall(
     var x: Float,
     var y: Float,
     val radius: Float,
     var speedY: Float,
     var speedX: Float,
-    val color: Int
-)
+    val color: Int,
+) {
+    val gradientColors = intArrayOf(android.graphics.Color.WHITE, color)
+}
 
 /**
- * Custom Android View class implementing the Rocket Game engine on the UI thread canvas.
+ * Custom Android [View] class implementing the Rocket Game engine and canvas rendering on the UI thread.
+ *
+ * @param context The application or activity context.
+ * @param attrs Optional attribute set for XML inflation.
+ * @param defStyleAttr Default style attribute.
  */
 private class RocketGameView(
     context: Context,
@@ -70,8 +86,11 @@ private class RocketGameView(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
+    /** Indicates whether the game is currently actively running. */
     var isPlaying = false
         private set
+
+    /** Indicates whether the game ended due to a collision. */
     var isGameOver = false
         private set
 
@@ -84,8 +103,10 @@ private class RocketGameView(
     private var flameScale = 1.0f
     private var flameIncreasing = true
 
-    // Callbacks to Compose UI
+    /** Callback triggered when the score changes. */
     var onScoreChanged: ((Int) -> Unit)? = null
+
+    /** Callback triggered when the game ends. */
     var onGameOverState: ((Int) -> Unit)? = null
 
     private var lastTouchX = 0f
@@ -128,6 +149,7 @@ private class RocketGameView(
         isAntiAlias = true
     }
 
+    /** Runnable instance executing 60FPS physics updates and triggering redrawing via [invalidate]. */
     private val frameRunnable = object : Runnable {
         override fun run() {
             if (isPlaying && !isGameOver) {
@@ -138,6 +160,9 @@ private class RocketGameView(
         }
     }
 
+    /**
+     * Initializes game obstacles, resets score, and starts the game physics loop.
+     */
     fun startGame() {
         score = 0
         rocketXRatio = 0.5f
@@ -152,11 +177,11 @@ private class RocketGameView(
             balls.add(
                 ViewGameBall(
                     x = Random.nextFloat(),
-                    y = -0.2f * i - 0.1f,
+                    y = (-0.2f * i) - 0.1f,
                     radius = 35f + Random.nextFloat() * 15f,
                     speedY = 0.008f + Random.nextFloat() * 0.006f,
                     speedX = (Random.nextFloat() - 0.5f) * 0.004f,
-                    color = ballColors[i % ballColors.size]
+                    color = ballColors[i % ballColors.size],
                 )
             )
         }
@@ -168,6 +193,9 @@ private class RocketGameView(
         invalidate()
     }
 
+    /**
+     * Updates ball physics, wall bounces, rocket collision detection, and engine flame scaling.
+     */
     private fun updateGameLogic() {
         // Flame pulsing
         if (flameIncreasing) {
@@ -183,7 +211,7 @@ private class RocketGameView(
             ball.y += ball.speedY
             ball.x += ball.speedX
 
-            if (ball.x < 0.05f || ball.x > 0.95f) {
+            if (ball.x !in 0.05f..0.95f) {
                 ball.speedX = -ball.speedX
             }
 
@@ -210,11 +238,22 @@ private class RocketGameView(
         }
     }
 
+    /**
+     * Called when a click event is performed; required for custom accessibility handling.
+     *
+     * @return Always returns true.
+     */
     override fun performClick(): Boolean {
         super.performClick()
         return true
     }
 
+    /**
+     * Handles touch drag gestures to update rocket horizontal steering position.
+     *
+     * @param event The motion event containing touch coordinates and actions.
+     * @return True if event was handled, false otherwise.
+     */
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isPlaying) return super.onTouchEvent(event)
         when (event.action) {
@@ -240,6 +279,12 @@ private class RocketGameView(
         return super.onTouchEvent(event)
     }
 
+    /**
+     * Renders background star field, energy balls, and rocket graphics on [canvas].
+     *
+     * @param canvas The target [Canvas] to draw graphics on.
+     */
+    @Suppress("DrawAllocation")
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
@@ -258,7 +303,7 @@ private class RocketGameView(
 
                 ballPaint.shader = RadialGradient(
                     cx, cy, ball.radius * 1.2f,
-                    intColorsOf(android.graphics.Color.WHITE, ball.color),
+                    ball.gradientColors,
                     null,
                     Shader.TileMode.CLAMP
                 )
@@ -272,6 +317,13 @@ private class RocketGameView(
         drawRocket(canvas, rocketCx, rocketCy, if (isPlaying) flameScale else 0f)
     }
 
+    /**
+     * Draws static star background dots across the canvas.
+     *
+     * @param canvas Target canvas to draw on.
+     * @param w Canvas width in pixels.
+     * @param h Canvas height in pixels.
+     */
     private fun drawStars(canvas: Canvas, w: Float, h: Float) {
         val starCoords = listOf(
             floatArrayOf(w * 0.15f, h * 0.1f),
@@ -288,6 +340,14 @@ private class RocketGameView(
         }
     }
 
+    /**
+     * Draws rocket body, wings, window, and engine flame at specified coordinates.
+     *
+     * @param canvas Target canvas to draw on.
+     * @param cx Center X position of rocket.
+     * @param cy Center Y position of rocket.
+     * @param flameScale Pulsing scale factor for engine flame.
+     */
     private fun drawRocket(canvas: Canvas, cx: Float, cy: Float, flameScale: Float) {
         val rocketWidth = 44f
         val rocketHeight = 70f
@@ -356,17 +416,19 @@ private class RocketGameView(
         canvas.drawCircle(cx, cy - 8f, 10f, windowStrokePaint)
     }
 
-    private fun intColorsOf(c1: Int, c2: Int): IntArray {
-        return intArrayOf(c1, c2)
-    }
 }
 
+/**
+ * Composable screen for the Rocket Dodger game embedding [RocketGameView] and handling UI overlays.
+ *
+ * @param modifier Optional [Modifier] for layout configuration.
+ */
 @Composable
 fun RocketGameScreen(modifier: Modifier = Modifier) {
     var score by remember { mutableIntStateOf(0) }
     var highScore by remember { mutableIntStateOf(0) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var isGameOver by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(value = false) }
+    var isGameOver by remember { mutableStateOf(value = false) }
 
     var gameViewRef by remember { mutableStateOf<RocketGameView?>(null) }
 
@@ -416,7 +478,7 @@ fun RocketGameScreen(modifier: Modifier = Modifier) {
                         fontSize = 12.sp
                     )
                     Text(
-                        text = "$score",
+                        text = score.toString(),
                         color = Color(0xFF00E5FF),
                         fontWeight = FontWeight.Black,
                         fontSize = 18.sp
@@ -439,7 +501,7 @@ fun RocketGameScreen(modifier: Modifier = Modifier) {
                         fontSize = 12.sp
                     )
                     Text(
-                        text = "$highScore",
+                        text = highScore.toString(),
                         color = Color(0xFFFFD700),
                         fontWeight = FontWeight.Black,
                         fontSize = 18.sp
