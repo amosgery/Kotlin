@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.math.abs
@@ -103,7 +104,7 @@ class RunningMan(
             drawCircle(
                 color = runnerColor,
                 radius = headRadius,
-                center = headCenter
+                center = headCenter,
             )
 
             // 2. Torso (Body)
@@ -112,7 +113,7 @@ class RunningMan(
                 start = neck,
                 end = hip,
                 strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
+                cap = StrokeCap.Round,
             )
 
             val legAngle1: Float
@@ -238,8 +239,11 @@ private data class RockObstacle(
  */
 @Composable
 fun RunningManGameScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     var score by remember { mutableIntStateOf(0) }
-    var highScore by remember { mutableIntStateOf(0) }
+    var highScore by remember {
+        mutableIntStateOf(GamePrefs.getHighScore(context, GamePrefs.KEY_RUNNER_HIGH_SCORE))
+    }
     var isPlaying by remember { mutableStateOf(value = false) }
     var isGameOver by remember { mutableStateOf(value = false) }
 
@@ -319,6 +323,7 @@ fun RunningManGameScreen(modifier: Modifier = Modifier) {
                         isGameOver = true
                         if (score > highScore) {
                             highScore = score
+                            GamePrefs.saveHighScore(context, GamePrefs.KEY_RUNNER_HIGH_SCORE, highScore)
                         }
                     }
                 }

@@ -65,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -339,7 +340,9 @@ private class SnakeGameSurfaceView @JvmOverloads constructor(
         // 2. Grid Lines
         gridPaint.color = android.graphics.Color.argb(
             (gridAlpha * 255).toInt().coerceIn(0, 255),
-            30, 41, 59
+            30,
+            41,
+            59,
         )
         for (col in 0..GRID_COLUMNS) {
             val x = col * cellWidth
@@ -373,15 +376,15 @@ private class SnakeGameSurfaceView @JvmOverloads constructor(
 
             if (index == 0) {
                 // Head with Rotation
-                val headCenterX = px + cellWidth / 2f
-                val headCenterY = py + cellHeight / 2f
+                val headCenterX = px + (cellWidth / 2f)
+                val headCenterY = py + (cellHeight / 2f)
 
                 canvas.withRotation(headRotation, headCenterX, headCenterY) {
                     val headRect = RectF(
                         px + 2f,
                         py + 2f,
-                        px + cellWidth - 2f,
-                        py + cellHeight - 2f
+                        px + (cellWidth - 2f),
+                        py + (cellHeight - 2f),
                     )
                     drawRoundRect(headRect, cellWidth / 3f, cellHeight / 3f, snakeHeadPaint)
 
@@ -438,8 +441,11 @@ private class SnakeGameSurfaceView @JvmOverloads constructor(
  */
 @Composable
 fun SnakeGameScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     var score by remember { mutableIntStateOf(0) }
-    var highScore by remember { mutableIntStateOf(0) }
+    var highScore by remember {
+        mutableIntStateOf(GamePrefs.getHighScore(context, GamePrefs.KEY_SNAKE_HIGH_SCORE))
+    }
     var isPlaying by remember { mutableStateOf(value = false) }
     var isGameOver by remember { mutableStateOf(value = false) }
 
@@ -458,7 +464,7 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
 
     // Food State
     var food by remember { mutableStateOf(SnakePoint(9, 6)) }
-    var isGoldenFood by remember { mutableStateOf(false) }
+    var isGoldenFood by remember { mutableStateOf(value = false) }
 
     // Dynamic Game Speed (faster as score grows)
     val gameSpeedMs = remember(score) {
@@ -627,7 +633,10 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
             if (newHead.x !in 0 until GRID_COLUMNS || newHead.y !in 0 until GRID_ROWS) {
                 isGameOver = true
                 isPlaying = false
-                if (score > highScore) highScore = score
+                if (score > highScore) {
+                    highScore = score
+                    GamePrefs.saveHighScore(context, GamePrefs.KEY_SNAKE_HIGH_SCORE, highScore)
+                }
                 break
             }
 
@@ -635,7 +644,10 @@ fun SnakeGameScreen(modifier: Modifier = Modifier) {
             if (snake.contains(newHead)) {
                 isGameOver = true
                 isPlaying = false
-                if (score > highScore) highScore = score
+                if (score > highScore) {
+                    highScore = score
+                    GamePrefs.saveHighScore(context, GamePrefs.KEY_SNAKE_HIGH_SCORE, highScore)
+                }
                 break
             }
 

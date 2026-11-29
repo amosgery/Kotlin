@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,7 +84,7 @@ private class ViewGameBall(
 private class RocketGameView(
     context: Context,
     attrs: AttributeSet? = null,
-    defStyleAttr: Int = 0
+    defStyleAttr: Int = 0,
 ) : View(context, attrs, defStyleAttr) {
 
     /** Indicates whether the game is currently actively running. */
@@ -171,15 +172,15 @@ private class RocketGameView(
             0xFFFF2A6D.toInt(),
             0xFF00E5FF.toInt(),
             0xFFFFD700.toInt(),
-            0xFF10B981.toInt()
+            0xFF10B981.toInt(),
         )
         for (i in 0..2) {
             balls.add(
                 ViewGameBall(
                     x = Random.nextFloat(),
                     y = (-0.2f * i) - 0.1f,
-                    radius = 35f + Random.nextFloat() * 15f,
-                    speedY = 0.008f + Random.nextFloat() * 0.006f,
+                    radius = 35f + (Random.nextFloat() * 15f),
+                    speedY = 0.008f + (Random.nextFloat() * 0.006f),
                     speedX = (Random.nextFloat() - 0.5f) * 0.004f,
                     color = ballColors[i % ballColors.size],
                 )
@@ -425,8 +426,11 @@ private class RocketGameView(
  */
 @Composable
 fun RocketGameScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     var score by remember { mutableIntStateOf(0) }
-    var highScore by remember { mutableIntStateOf(0) }
+    var highScore by remember {
+        mutableIntStateOf(GamePrefs.getHighScore(context, GamePrefs.KEY_ROCKET_HIGH_SCORE))
+    }
     var isPlaying by remember { mutableStateOf(value = false) }
     var isGameOver by remember { mutableStateOf(value = false) }
 
@@ -439,15 +443,18 @@ fun RocketGameScreen(modifier: Modifier = Modifier) {
     ) {
         // Custom RocketGameView
         AndroidView(
-            factory = { context ->
-                RocketGameView(context).also { view ->
+            factory = { contextView ->
+                RocketGameView(contextView).also { view ->
                     view.onScoreChanged = { newScore ->
                         score = newScore
                     }
                     view.onGameOverState = { finalScore ->
                         isPlaying = false
                         isGameOver = true
-                        if (finalScore > highScore) highScore = finalScore
+                        if (finalScore > highScore) {
+                            highScore = finalScore
+                            GamePrefs.saveHighScore(context, GamePrefs.KEY_ROCKET_HIGH_SCORE, highScore)
+                        }
                     }
                     gameViewRef = view
                 }
