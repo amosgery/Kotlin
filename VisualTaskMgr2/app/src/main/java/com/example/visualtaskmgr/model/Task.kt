@@ -30,13 +30,15 @@ class Task(
     description: String = "",
     isCompleted: Boolean = false,
     priority: Priority = Priority.MEDIUM,
-    targetDateTime: LocalDateTime = LocalDateTime.now().plusDays(1)
+    targetDateTime: LocalDateTime = LocalDateTime.now().plusDays(1),
+    imageUrl: String? = null
 ) {
     var title by mutableStateOf(title)
     var description by mutableStateOf(description)
     var isCompleted by mutableStateOf(isCompleted)
     var priority by mutableStateOf(priority)
     var targetDateTime by mutableStateOf(targetDateTime)
+    var imageUrl by mutableStateOf(imageUrl)
 
     /**
      * Secondary constructor that constructs a Task directly from a Firestore DocumentSnapshot.
@@ -59,19 +61,22 @@ class Task(
             } catch (e: Exception) {
                 LocalDateTime.now().plusDays(1)
             }
-        } ?: LocalDateTime.now().plusDays(1)
+        } ?: LocalDateTime.now().plusDays(1),
+        imageUrl = doc.getString("imageUrl")
     )
 
     /**
      * Converts the Task fields into a Map for Firestore persistence.
      */
     fun toMap(): Map<String, Any> {
-        return mapOf(
+        val map = mutableMapOf<String, Any>(
             "title" to title,
             "description" to description,
             "isCompleted" to isCompleted,
             "priority" to priority.name,
             "targetDateTime" to targetDateTime.toString()
         )
+        imageUrl?.let { map["imageUrl"] = it }
+        return map
     }
 }

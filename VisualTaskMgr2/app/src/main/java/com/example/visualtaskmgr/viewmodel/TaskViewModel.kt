@@ -1,5 +1,6 @@
 package com.example.visualtaskmgr.viewmodel
 
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,18 +68,26 @@ class TaskViewModel : ViewModel() {
         return _tasks.find { it.id == taskId }
     }
 
+    fun parseImageModel(imageUrl: String?): Any? {
+        return repository.parseImageModel(imageUrl)
+    }
+
     fun addTask(
+        context: Context,
         title: String,
         description: String = "",
         priority: Priority = Priority.MEDIUM,
-        targetDateTime: LocalDateTime = LocalDateTime.now().plusDays(1)
+        targetDateTime: LocalDateTime = LocalDateTime.now().plusDays(1),
+        imageUrl: String? = null
     ) {
         if (title.isNotBlank()) {
             repository.addTask(
+                context = context,
                 title = title,
                 description = description,
                 priority = priority,
-                targetDateTime = targetDateTime
+                targetDateTime = targetDateTime,
+                imageUrl = imageUrl
             )
         }
     }
@@ -93,22 +102,25 @@ class TaskViewModel : ViewModel() {
     }
 
     fun updateTask(
+        context: Context,
         task: Task,
         newTitle: String,
         newDescription: String = task.description,
         newPriority: Priority,
-        newTargetDateTime: LocalDateTime
+        newTargetDateTime: LocalDateTime,
+        newImageUrl: String? = task.imageUrl
     ) {
         if (newTitle.isNotBlank()) {
             task.title = newTitle
             task.description = newDescription
             task.priority = newPriority
             task.targetDateTime = newTargetDateTime
-            repository.saveTask(task)
+            repository.saveTask(context, task, newImageUrl)
         }
     }
 
     fun generateSubtasksWithAI(
+        context: Context,
         task: Task,
         onSuccess: (List<String>) -> Unit = {},
         onError: (String) -> Unit = {}
@@ -123,6 +135,7 @@ class TaskViewModel : ViewModel() {
                 isGeneratingSubtasks = false
                 subtaskTitles.forEach { subtaskTitle ->
                     repository.addTask(
+                        context = context,
                         title = subtaskTitle,
                         description = "משימת משנה עבור: ${task.title}",
                         priority = task.priority,

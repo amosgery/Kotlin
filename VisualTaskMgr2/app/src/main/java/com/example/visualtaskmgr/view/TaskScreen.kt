@@ -2,19 +2,32 @@ package com.example.visualtaskmgr.view
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextDecoration
@@ -23,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.example.visualtaskmgr.model.Priority
 import com.example.visualtaskmgr.model.Task
 import com.example.visualtaskmgr.view.theme.VisualTaskMgrTheme
@@ -73,19 +87,21 @@ fun AutoResizedText(
 
 @Composable
 fun TaskScreen(viewModel: TaskViewModel = viewModel()) {
+    val context = LocalContext.current
     TaskScreenContent(
         tasks = viewModel.sortedTasks,
         isGeneratingSubtasks = viewModel.isGeneratingSubtasks,
         aiErrorMessage = viewModel.aiErrorMessage,
-        onAddTask = { title, priority, targetDateTime -> viewModel.addTask(title, priority = priority, targetDateTime = targetDateTime) },
+        onAddTask = { title, priority, targetDateTime -> viewModel.addTask(context, title, priority = priority, targetDateTime = targetDateTime) },
         onToggleTask = { viewModel.toggleTaskCompletion(it) },
         onDeleteTask = { viewModel.removeTask(it) },
-        onEditTask = { task, newTitle, newDescription, newPriority, newTargetDateTime ->
-            viewModel.updateTask(task, newTitle, newDescription, newPriority, newTargetDateTime)
+        onEditTask = { task, newTitle, newDescription, newPriority, newTargetDateTime, newImageUrl ->
+            viewModel.updateTask(context, task, newTitle, newDescription, newPriority, newTargetDateTime, newImageUrl)
         },
         onDecomposeWithAI = { task, onSuccess, onError ->
-            viewModel.generateSubtasksWithAI(task, onSuccess, onError)
-        }
+            viewModel.generateSubtasksWithAI(context, task, onSuccess, onError)
+        },
+        onParseImageModel = { imageUrl -> viewModel.parseImageModel(imageUrl) }
     )
 }
 
@@ -97,8 +113,9 @@ fun TaskScreenContent(
     onAddTask: (String, Priority, LocalDateTime) -> Unit = { _, _, _ -> },
     onToggleTask: (Task) -> Unit = {},
     onDeleteTask: (Task) -> Unit = {},
-    onEditTask: (Task, String, String, Priority, LocalDateTime) -> Unit = { _, _, _, _, _ -> },
-    onDecomposeWithAI: (Task, (List<String>) -> Unit, (String) -> Unit) -> Unit = { _, _, _ -> }
+    onEditTask: (Task, String, String, Priority, LocalDateTime, String?) -> Unit = { _, _, _, _, _, _ -> },
+    onDecomposeWithAI: (Task, (List<String>) -> Unit, (String) -> Unit) -> Unit = { _, _, _ -> },
+    onParseImageModel: (String?) -> Any? = { it }
 ) {
     val context = LocalContext.current
     val dateTimeFormatter = remember { DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm") }
@@ -119,7 +136,17 @@ fun TaskScreenContent(
         var editedDescription by remember(task) { mutableStateOf(task.description) }
         var editedPriority by remember(task) { mutableStateOf(task.priority) }
         var editedTargetDateTime by remember(task) { mutableStateOf(task.targetDateTime) }
+        var editedImageUrl by remember(task) { mutableStateOf(task.imageUrl) }
         var successMsg by remember(task) { mutableStateOf("") }
+
+        // Photo Picker Launcher (passes selected Uri string directly)
+        val imagePickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia()
+        ) { uri: Uri? ->
+            uri?.let {
+                editedImageUrl = it.toString()
+            }
+        }
 
         Dialog(
             onDismissRequest = { taskToEdit = null }
@@ -127,6 +154,7 @@ fun TaskScreenContent(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .fillMaxHeight(0.85f)
                     .padding(16.dp),
                 shape = MaterialTheme.shapes.extraLarge,
                 colors = CardDefaults.cardColors(
@@ -136,7 +164,8 @@ fun TaskScreenContent(
                 Column(
                     modifier = Modifier
                         .padding(24.dp)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     AutoResizedText(
@@ -235,6 +264,83 @@ fun TaskScreenContent(
                         }
                     }
 
+                    // Attached Image Section
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AutoResizedText(
+                            text = "תמונה מצורפת",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+
+                        if (!editedImageUrl.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(140.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        imagePickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                            ) {
+                                AsyncImage(
+                                    model = onParseImageModel(editedImageUrl),
+                                    contentDescription = "Task Image",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.5f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(8.dp),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "לחץ להחלפת תמונה",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { editedImageUrl = null },
+                                    modifier = Modifier.align(Alignment.TopEnd)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove Image",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    imagePickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Image, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                AutoResizedText(text = "בחר תמונה מהמכשיר")
+                            }
+                        }
+                    }
+
                     // Gemini AI Decomposition Button
                     Button(
                         onClick = {
@@ -288,7 +394,8 @@ fun TaskScreenContent(
                                         editedTitle.trim(),
                                         editedDescription.trim(),
                                         editedPriority,
-                                        editedTargetDateTime
+                                        editedTargetDateTime,
+                                        editedImageUrl
                                     )
                                     Toast.makeText(context, "Task updated", Toast.LENGTH_SHORT).show()
                                     taskToEdit = null
@@ -400,6 +507,7 @@ fun TaskScreenContent(
                 TaskItem(
                     task = task,
                     dateTimeFormatter = dateTimeFormatter,
+                    onParseImageModel = onParseImageModel,
                     onToggle = { onToggleTask(task) },
                     onDelete = { taskToDelete = task },
                     onClick = { taskToEdit = task }
@@ -413,6 +521,7 @@ fun TaskScreenContent(
 fun TaskItem(
     task: Task,
     dateTimeFormatter: DateTimeFormatter,
+    onParseImageModel: (String?) -> Any? = { it },
     onToggle: () -> Unit,
     onDelete: () -> Unit,
     onClick: () -> Unit
@@ -431,6 +540,19 @@ fun TaskItem(
                 checked = task.isCompleted,
                 onCheckedChange = { onToggle() }
             )
+
+            if (!task.imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = onParseImageModel(task.imageUrl),
+                    contentDescription = "Task thumbnail",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+
             Column(modifier = Modifier.weight(1f)) {
                 AutoResizedText(
                     text = task.title,

@@ -1,14 +1,81 @@
 package com.example.visualtaskmgr.repository
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
 import com.example.visualtaskmgr.model.Priority
 import com.example.visualtaskmgr.model.Task
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import java.io.ByteArrayOutputStream
 import java.time.LocalDateTime
 
 class TaskRepository {
     private val db = FirebaseFirestore.getInstance()
     private val tasksCollection = db.collection("tasks")
+
+    /**
+     * Internal helper to convert an image Uri into a Base64 encoded JPEG string for storage.
+     */
+    private fun convertUriToBase64(context: Context, uri: Uri, maxDimension: Int = 400): String? {
+        return try {
+            val inputStream = context.contentResolver.openInputStream(uri) ?: return null
+            val originalBitmap = BitmapFactory.decodeStream(inputStream)
+            inputStream.close()
+            if (originalBitmap == null) return null
+
+            val width = originalBitmap.width
+            val height = originalBitmap.height
+            val aspectRatio = width.toFloat() / height.toFloat()
+
+            val (newWidth, newHeight) = if (width > height) {
+                val w = maxOf(width.coerceAtMost(maxDimension), 100)
+                w to (w / aspectRatio).toInt()
+            } else {
+                val h = maxOf(height.coerceAtMost(maxDimension), 100)
+                (h * aspectRatio).toInt() to h
+            }
+
+            val scaledBitmap = Bitmap.createScaledBitmap(originalBitmap, newWidth, newHeight, true)
+            val outputStream = ByteArrayOutputStream()
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 80, outputStream)
+            val byteArray = outputStream.toByteArray()
+
+            Base64.encodeToString(byteArray, Base64.NO_WRAP)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Processes a raw image input (content:// URI or Base64) into a format ready for Firestore storage.
+     */
+    fun processImageForStorage(context: Context, imageUrl: String?): String? {
+        if (imageUrl.isNullOrBlank()) return null
+        return if (imageUrl.startsWith("content://")) {
+            convertUriToBase64(context, Uri.parse(imageUrl)) ?: imageUrl
+        } else {
+            imageUrl
+        }
+    }
+
+    /**
+     * Decodes an image model (Base64 string or URL) for display in Coil.
+     */
+    fun parseImageModel(imageUrl: String?): Any? {
+        if (imageUrl.isNullOrBlank()) return null
+        return if (imageUrl.startsWith("http") || imageUrl.startsWith("content://")) {
+            imageUrl
+        } else {
+            try {
+                Base64.decode(imageUrl, Base64.NO_WRAP)
+            } catch (e: Exception) {
+                imageUrl
+            }
+        }
+    }
 
     /**
      * Attaches a real-time listener to the Firestore "tasks" collection.
@@ -52,22 +119,35 @@ class TaskRepository {
      * Adds a new task to Firestore using add() so Firestore generates the ID automatically.
      */
     fun addTask(
+        context: Context,
         title: String,
         description: String = "",
         priority: Priority = Priority.MEDIUM,
-        targetDateTime: LocalDateTime = LocalDateTime.now().plusDays(1)
+        targetDateTime: LocalDateTime = LocalDateTime.now().plusDays(1),
+        imageUrl: String? = null
     ) {
+        val finalImage = processImageForStorage(context, imageUrl)
         val newTask = Task(
             title = title,
             description = description,
             priority = priority,
-            targetDateTime = targetDateTime
+            targetDateTime = targetDateTime,
+            imageUrl = finalImage
         )
         tasksCollection.add(newTask.toMap())
     }
 
     /**
-     * Saves or updates an existing task in Firestore by document ID.
+     * Saves or updates an existing task in Firestore by document ID, converting any raw image URI if needed.
+     */
+    fun saveTask(context: Context, task: Task, imageUrl: String? = task.imageUrl) {
+        val finalImage = processImageForStorage(context, imageUrl)
+        task.imageUrl = finalImage
+        tasksCollection.document(task.id).set(task.toMap())
+    }
+
+    /**
+     * Saves a task without requiring context (used when image is already processed).
      */
     fun saveTask(task: Task) {
         tasksCollection.document(task.id).set(task.toMap())
