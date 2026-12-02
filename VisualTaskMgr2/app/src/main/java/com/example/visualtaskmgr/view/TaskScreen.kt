@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -36,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImage
 import com.example.visualtaskmgr.model.Priority
 import com.example.visualtaskmgr.model.Task
 import com.example.visualtaskmgr.view.theme.VisualTaskMgrTheme
@@ -101,7 +102,7 @@ fun TaskScreen(viewModel: TaskViewModel = viewModel()) {
         onDecomposeWithAI = { task, onSuccess, onError ->
             viewModel.generateSubtasksWithAI(context, task, onSuccess, onError)
         },
-        onParseImageModel = { imageUrl -> viewModel.parseImageModel(imageUrl) }
+        onParseImageModel = { imageUrl -> viewModel.parseImageModel(context, imageUrl) }
     )
 }
 
@@ -115,7 +116,7 @@ fun TaskScreenContent(
     onDeleteTask: (Task) -> Unit = {},
     onEditTask: (Task, String, String, Priority, LocalDateTime, String?) -> Unit = { _, _, _, _, _, _ -> },
     onDecomposeWithAI: (Task, (List<String>) -> Unit, (String) -> Unit) -> Unit = { _, _, _ -> },
-    onParseImageModel: (String?) -> Any? = { it }
+    onParseImageModel: (String?) -> ImageBitmap? = { null }
 ) {
     val context = LocalContext.current
     val dateTimeFormatter = remember { DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm") }
@@ -206,7 +207,8 @@ fun TaskScreenContent(
                                     onClick = { editedPriority = priority },
                                     label = {
                                         AutoResizedText(
-                                            text = priority.name.lowercase().replaceFirstChar { it.uppercase() }
+                                            text = priority.name.lowercase()
+                                                .replaceFirstChar { it.uppercase() }
                                         )
                                     }
                                 )
@@ -229,7 +231,10 @@ fun TaskScreenContent(
                                         context,
                                         { _, year, month, dayOfMonth ->
                                             val newDate = LocalDate.of(year, month + 1, dayOfMonth)
-                                            editedTargetDateTime = LocalDateTime.of(newDate, editedTargetDateTime.toLocalTime())
+                                            editedTargetDateTime = LocalDateTime.of(
+                                                newDate,
+                                                editedTargetDateTime.toLocalTime()
+                                            )
                                         },
                                         editedTargetDateTime.year,
                                         editedTargetDateTime.monthValue - 1,
@@ -271,7 +276,8 @@ fun TaskScreenContent(
                             style = MaterialTheme.typography.labelLarge
                         )
 
-                        if (!editedImageUrl.isNullOrBlank()) {
+                        val imageBitmap = onParseImageModel(editedImageUrl)
+                        if (imageBitmap != null) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -283,8 +289,9 @@ fun TaskScreenContent(
                                         )
                                     }
                             ) {
-                                AsyncImage(
-                                    model = onParseImageModel(editedImageUrl),
+
+                                Image(
+                                    bitmap = imageBitmap,
                                     contentDescription = "Task Image",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -297,7 +304,10 @@ fun TaskScreenContent(
                                     shape = RoundedCornerShape(6.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(
+                                            horizontal = 8.dp,
+                                            vertical = 4.dp
+                                        ),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
@@ -353,7 +363,10 @@ fun TaskScreenContent(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isGeneratingSubtasks) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
                             Spacer(modifier = Modifier.width(8.dp))
                             AutoResizedText(text = "יוצר משימות משנה ב-AI...")
                         } else {
@@ -397,7 +410,8 @@ fun TaskScreenContent(
                                         editedTargetDateTime,
                                         editedImageUrl
                                     )
-                                    Toast.makeText(context, "Task updated", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Task updated", Toast.LENGTH_SHORT)
+                                        .show()
                                     taskToEdit = null
                                 }
                             }
@@ -521,7 +535,7 @@ fun TaskScreenContent(
 fun TaskItem(
     task: Task,
     dateTimeFormatter: DateTimeFormatter,
-    onParseImageModel: (String?) -> Any? = { it },
+    onParseImageModel: (String?) -> ImageBitmap? = { null },
     onToggle: () -> Unit,
     onDelete: () -> Unit,
     onClick: () -> Unit
@@ -541,9 +555,10 @@ fun TaskItem(
                 onCheckedChange = { onToggle() }
             )
 
-            if (!task.imageUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = onParseImageModel(task.imageUrl),
+            val imageBitmap = onParseImageModel(task.imageUrl)
+            if (imageBitmap != null) {
+                Image(
+                    bitmap = imageBitmap,
                     contentDescription = "Task thumbnail",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

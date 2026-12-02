@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import com.example.visualtaskmgr.model.Priority
 import com.example.visualtaskmgr.model.Task
 import com.google.firebase.firestore.FirebaseFirestore
@@ -42,7 +44,8 @@ class TaskRepository {
             val outputStream = ByteArrayOutputStream()
             scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 80, outputStream)
             val byteArray = outputStream.toByteArray()
-
+            val bitmap = BitmapFactory.decodeByteArray(byteArray, 0, byteArray.size)
+            bitmap?.asImageBitmap()
             Base64.encodeToString(byteArray, Base64.NO_WRAP)
         } catch (e: Exception) {
             null
@@ -62,18 +65,25 @@ class TaskRepository {
     }
 
     /**
-     * Decodes an image model (Base64 string or URL) for display in Coil.
+     * Decodes an image model (Base64 string or content URI) into an ImageBitmap for display.
      */
-    fun parseImageModel(imageUrl: String?): Any? {
+    fun parseImageModel(context: Context? = null, imageUrl: String?): ImageBitmap? {
         if (imageUrl.isNullOrBlank()) return null
-        return if (imageUrl.startsWith("http") || imageUrl.startsWith("content://")) {
-            imageUrl
-        } else {
-            try {
-                Base64.decode(imageUrl, Base64.NO_WRAP)
-            } catch (e: Exception) {
-                imageUrl
+        return try {
+            if (imageUrl.startsWith("content://")) {
+                if (context != null) {
+                    val inputStream = context.contentResolver.openInputStream(Uri.parse(imageUrl))
+                    val bitmap = BitmapFactory.decodeStream(inputStream)
+                    inputStream?.close()
+                    bitmap?.asImageBitmap()
+                } else null
+            } else {
+                val byteArray = Base64.decode(imageUrl, Base64.NO_WRAP)
+                val bitmap = BitmapFactory.decodeByteArray(byteArray, 0, byteArray.size)
+                bitmap?.asImageBitmap()
             }
+        } catch (e: Exception) {
+            null
         }
     }
 

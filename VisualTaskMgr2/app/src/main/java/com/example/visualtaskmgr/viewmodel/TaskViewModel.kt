@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import com.example.visualtaskmgr.model.Priority
 import com.example.visualtaskmgr.model.SortOption
@@ -68,8 +69,8 @@ class TaskViewModel : ViewModel() {
         return _tasks.find { it.id == taskId }
     }
 
-    fun parseImageModel(imageUrl: String?): Any? {
-        return repository.parseImageModel(imageUrl)
+    fun parseImageModel(context: Context? = null, imageUrl: String?): ImageBitmap? {
+        return repository.parseImageModel(context, imageUrl)
     }
 
     fun addTask(
